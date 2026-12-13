@@ -24,9 +24,21 @@ function rateLimiter(req, res, next) {
     );
 
     if (!allowed) {
+        const retryAfterMs = bucket
+            ? Math.max(
+                0,
+                RATE_LIMIT_CONFIG.refillInterval -
+                    (Date.now() - bucket.lastRefillTime)
+            )
+            : RATE_LIMIT_CONFIG.refillInterval;
+        const retryAfterSeconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+
+        res.set("Retry-After", String(retryAfterSeconds));
+
         return res.status(429).json({
             error: "Too Many Requests",
-            message: "Rate limit exceeded"
+            message: "Rate limit exceeded",
+            retryAfterSeconds
         });
     }
 
