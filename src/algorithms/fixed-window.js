@@ -36,10 +36,4 @@ class FixedWindowCounter {
 
 }
 
-const limiter = new FixedWindowCounter(3, 10000);
-
-console.log(limiter.allowRequest("user1")); // 
-console.log(limiter.allowRequest("user1")); // 
-console.log(limiter.allowRequest("user1")); // 
-console.log(limiter.allowRequest("user1")); // 
-console.log(limiter.allowRequest("user2"));
+module.exports = FixedWindowCounter;
