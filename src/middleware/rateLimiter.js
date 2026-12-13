@@ -2,9 +2,9 @@ const TokenBucket = require("../algorithms/token-bucket");
 
 const RATE_LIMIT_CONFIG = {
     algorithm: "token-bucket",
-    capacity: 5,
+    capacity: 2,
     refillRate: 1,
-    refillInterval: 1000
+    refillInterval: 5000
 };
 
 const limiter = new TokenBucket(
