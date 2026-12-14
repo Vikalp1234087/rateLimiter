@@ -1,43 +1,49 @@
-
 class SlidingWindowLog {
+    #maxRequests;
+    #windowDuration;
+    #users;
+
     constructor(maxRequests, windowDuration) {
-        this.maxRequests = maxRequests;
-        this.windowDuration = windowDuration;
-        this.users = new Map();
+        this.#maxRequests = maxRequests;
+        this.#windowDuration = windowDuration;
+        this.#users = new Map();
+    }
+
+    processRequest(userId) {
+        const now = Date.now();
+
+        if (!this.#users.has(userId)) {
+            this.#users.set(userId, []);
+        }
+
+        const requests = this.#users.get(userId);
+        const cutoff = now - this.#windowDuration;
+        const validRequests = requests.filter(timestamp => timestamp > cutoff);
+
+        const allowed = validRequests.length < this.#maxRequests;
+
+        if (allowed) {
+            validRequests.push(now);
+        }
+
+        this.#users.set(userId, validRequests);
+
+        const retryAfterMs = allowed
+            ? 0
+            : validRequests.length > 0
+                ? Math.max(0, validRequests[0] + this.#windowDuration - now)
+                : this.#windowDuration;
+
+        return {
+            allowed,
+            limit: this.#maxRequests,
+            remaining: Math.max(0, this.#maxRequests - validRequests.length),
+            retryAfterMs
+        };
     }
 
     allowRequest(userId) {
-        const currTime = Date.now();
-
-        // 1. Check whether user exists
-        if (!this.users.has(userId)) {
-            this.users.set(userId, [currTime]);
-            return true;
-        }
-
-        // 2. Get user's request timestamps
-        const requests = this.users.get(userId);
-
-        // 3. Calculate cutoff timestamp
-        const cutoff = currTime - this.windowDuration;
-
-        // 4. Remove expired timestamps
-        const validRequests = requests.filter(
-            timestamp => timestamp > cutoff
-        );
-
-        // 5. Check request limit
-        if (validRequests.length >= this.maxRequests) {
-            this.users.set(userId, validRequests);
-            return false;
-        }
-
-        // 6. Record the current request
-        validRequests.push(currTime);
-
-        this.users.set(userId, validRequests);
-
-        return true;
+        return this.processRequest(userId).allowed;
     }
 }
 
