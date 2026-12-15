@@ -1,39 +1,50 @@
 class FixedWindowCounter {
+    #maxRequests;
+    #windowDuration;
+    #users;
+
     constructor(maxRequests, windowDuration) {
-        this.maxRequests = maxRequests;
-        this.windowDuration = windowDuration;
-        this.users = new Map();
+        this.#maxRequests = maxRequests;
+        this.#windowDuration = windowDuration;
+        this.#users = new Map();
     }
 
-    allowRequest(userId){
-        if(!this.users.has(userId)){
-            this.users.set(userId,{
-                count:1,
-                windowStart : Date.now()
+    processRequest(userId) {
+        const now = Date.now();
+
+        if (!this.#users.has(userId)) {
+            this.#users.set(userId, {
+                count: 0,
+                windowStart: now
             });
-            return true;
         }
 
-        const currTime = Date.now();
-        const user = this.users.get(userId);
-        const lastWindowTime = user.windowStart;
-        const timeElapsed =  currTime - lastWindowTime;
+        const user = this.#users.get(userId);
 
-        if (timeElapsed >= this.windowDuration) {
-            // Window expired
-            user.count = 1;
-            user.windowStart = currTime;
-            return true;
-        }else {
-            if(user.count< this.maxRequests){
-                user.count++;
-                return true;
-            }else{
-                return false;
-            }
+        if (now - user.windowStart >= this.#windowDuration) {
+            user.count = 0;
+            user.windowStart = now;
         }
+
+        const allowed = user.count < this.#maxRequests;
+
+        if (allowed) {
+            user.count += 1;
+        }
+
+        return {
+            allowed,
+            limit: this.#maxRequests,
+            remaining: Math.max(0, this.#maxRequests - user.count),
+            retryAfterMs: allowed
+                ? 0
+                : Math.max(0, user.windowStart + this.#windowDuration - now)
+        };
     }
 
+    allowRequest(userId) {
+        return this.processRequest(userId).allowed;
+    }
 }
 
 module.exports = FixedWindowCounter;
