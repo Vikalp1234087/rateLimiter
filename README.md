@@ -7,7 +7,7 @@ Express middleware for rate limiting HTTP requests, backed by Redis (or memory i
 Requires Node.js and a Redis server on `localhost:6379`.
 
 ```bash
-docker run -d --name redis -p 6379:6379 redis:7   # start Redis
+docker run -d --name redis -p 127.0.0.1:6379:6379 redis:7   # start Redis (localhost only)
 npm install
 npm start                                          # http://localhost:3000
 npm test                                           # Jest; Redis tests need Redis running
