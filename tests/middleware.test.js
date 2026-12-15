@@ -217,3 +217,46 @@ test("should enforce limits for concurrent requests", async () => {
     expect(successful).toHaveLength(2);
     expect(rejected).toHaveLength(3);
 });
+
+test("should return an error response when storage fails", async () => {
+    const failingStorage = new MemoryStorage();
+    failingStorage.update = jest.fn().mockRejectedValue(new Error("Redis unavailable"));
+
+    const { rateLimiter } = createRateLimiterMiddleware({
+        algorithm: "token-bucket",
+        capacity: 2,
+        refillRate: 1,
+        refillInterval: 5000,
+        storage: failingStorage
+    });
+
+    const app = express();
+    app.get("/test", rateLimiter, (req, res) => {
+        res.send("Success");
+    });
+
+    const response = await request(app).get("/test");
+
+    expect(response.status).toBe(500);
+});
+
+test("combinedRateLimiter should forward storage errors to Express", async () => {
+    const {
+        combinedRateLimiter,
+        limiter
+    } = require("../src/middleware/rateLimiter");
+
+    const spy = jest
+        .spyOn(limiter, "processRequest")
+        .mockRejectedValue(new Error("Redis unavailable"));
+
+    const app = express();
+    app.get("/test", combinedRateLimiter, (req, res) => {
+        res.send("Success");
+    });
+
+    const response = await request(app).get("/test");
+
+    expect(response.status).toBe(500);
+    spy.mockRestore();
+});

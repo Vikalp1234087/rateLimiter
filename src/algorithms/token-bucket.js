@@ -50,7 +50,10 @@ class TokenBucket {
             const now = Date.now();
             const bucket = storedBucket
                 ? { ...storedBucket }
-                : { tokens: this.#capacity, lastRefillTime: now };
+                : {
+                    tokens: this.#capacity,
+                    lastRefillTime: Math.floor(now / this.#refillInterval) * this.#refillInterval
+                };
 
             const elapsed = now - bucket.lastRefillTime;
 
@@ -84,7 +87,7 @@ class TokenBucket {
                     retryAfterMs
                 }
             };
-        });
+        }, Math.ceil(this.#capacity / this.#refillRate) * this.#refillInterval);
     }
 
     async allowRequest(identifierKey) {

@@ -95,4 +95,28 @@ describe('TokenBucket', () => {
         expect(results.filter(result => result.allowed)).toHaveLength(3);
         expect((await storage.get('ratelimit:token-bucket:user-1')).tokens).toBe(0);
     });
+
+    test('keeps the refill schedule when an idle bucket expires', async () => {
+        const persisted = new TokenBucket(2, 1000, undefined, storage);
+        const expiredStorage = new MemoryStorage();
+        const expired = new TokenBucket(2, 1000, undefined, expiredStorage);
+
+        now = 1500;
+        await persisted.processRequest('user-1');
+        await expired.processRequest('user-1');
+
+        now = 4200;
+        await expiredStorage.delete('ratelimit:token-bucket:user-1');
+
+        for (const limiter of [persisted, expired]) {
+            expect(await limiter.allowRequest('user-1')).toBe(true);
+            expect(await limiter.allowRequest('user-1')).toBe(true);
+            expect(await limiter.allowRequest('user-1')).toBe(false);
+        }
+
+        now = 5000;
+
+        expect(await persisted.allowRequest('user-1')).toBe(true);
+        expect(await expired.allowRequest('user-1')).toBe(true);
+    });
 });

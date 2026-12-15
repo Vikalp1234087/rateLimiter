@@ -129,3 +129,24 @@ describe("RedisStorage.update", () => {
         await storage.delete(`ratelimit:${algorithm}:${identifier}`);
     });
 });
+
+describe("Rate limiter key expiry", () => {
+    test.each([
+        ["token-bucket", () => new TokenBucket(4, 2, 1000, storage), 2000],
+        ["fixed-window", () => new FixedWindowCounter(5, 3000, storage), 3000],
+        ["sliding-window-log", () => new SlidingWindowLog(5, 3000, storage), 3000],
+        ["sliding-window-counter", () => new SlidingWindowCounter(5, 3000, storage), 6000]
+    ])("%s should store state with a TTL", async (algorithm, createLimiter, expectedTtl) => {
+        const identifier = `ttl-test-${Date.now()}`;
+        const key = `ratelimit:${algorithm}:${identifier}`;
+
+        await createLimiter().processRequest(identifier);
+
+        const ttl = await redisClient.pTTL(key);
+
+        expect(ttl).toBeGreaterThan(0);
+        expect(ttl).toBeLessThanOrEqual(expectedTtl);
+
+        await storage.delete(key);
+    });
+});

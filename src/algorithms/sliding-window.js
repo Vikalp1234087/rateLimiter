@@ -49,7 +49,7 @@ class SlidingWindowLog {
                     retryAfterMs
                 }
             };
-        });
+        }, this.#windowDuration);
     }
 
     async allowRequest(identifierKey) {
