@@ -1,49 +1,53 @@
 class FixedWindowCounter {
     #maxRequests;
     #windowDuration;
-    #users;
+    #storage;
 
-    constructor(maxRequests, windowDuration) {
+    constructor(maxRequests, windowDuration, storage) {
         this.#maxRequests = maxRequests;
         this.#windowDuration = windowDuration;
-        this.#users = new Map();
+
+        if (!storage || typeof storage.get !== "function" || typeof storage.set !== "function") {
+            throw new TypeError("Storage must implement get() and set()");
+        }
+
+        this.#storage = storage;
     }
 
-    processRequest(userId) {
+    async processRequest(identifierKey) {
         const now = Date.now();
+        const key = `ratelimit:fixed-window:${identifierKey}`;
+        let state = await this.#storage.get(key);
 
-        if (!this.#users.has(userId)) {
-            this.#users.set(userId, {
-                count: 0,
-                windowStart: now
-            });
+        if (!state) {
+            state = { count: 0, windowStart: now };
         }
 
-        const user = this.#users.get(userId);
-
-        if (now - user.windowStart >= this.#windowDuration) {
-            user.count = 0;
-            user.windowStart = now;
+        if (now - state.windowStart >= this.#windowDuration) {
+            state = { count: 0, windowStart: now };
         }
 
-        const allowed = user.count < this.#maxRequests;
+        const allowed = state.count < this.#maxRequests;
 
         if (allowed) {
-            user.count += 1;
+            state.count += 1;
         }
+
+        await this.#storage.set(key, state);
 
         return {
             allowed,
             limit: this.#maxRequests,
-            remaining: Math.max(0, this.#maxRequests - user.count),
+            remaining: Math.max(0, this.#maxRequests - state.count),
             retryAfterMs: allowed
                 ? 0
-                : Math.max(0, user.windowStart + this.#windowDuration - now)
+                : Math.max(0, state.windowStart + this.#windowDuration - now)
         };
     }
 
-    allowRequest(userId) {
-        return this.processRequest(userId).allowed;
+    async allowRequest(identifierKey) {
+        const result = await this.processRequest(identifierKey);
+        return result.allowed;
     }
 }
 

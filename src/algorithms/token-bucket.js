@@ -2,11 +2,11 @@ class TokenBucket {
     #capacity;
     #refillRate;
     #refillInterval;
-    #users;
+    #storage;
 
-    constructor(capacity, refillRateOrInterval, refillInterval) {
+    constructor(capacity, refillRateOrInterval, refillInterval, storage) {
         if (!Number.isInteger(capacity) || capacity <= 0) {
-            throw new TypeError('capacity must be a positive integer');
+            throw new TypeError("capacity must be a positive integer");
         }
 
         let refillRate;
@@ -21,30 +21,35 @@ class TokenBucket {
         }
 
         if (!Number.isInteger(refillRate) || refillRate <= 0) {
-            throw new TypeError('refillRate must be a positive integer');
+            throw new TypeError("refillRate must be a positive integer");
         }
 
         if (!Number.isFinite(interval) || interval <= 0) {
-            throw new TypeError('refillInterval must be a positive number');
+            throw new TypeError("refillInterval must be a positive number");
+        }
+
+        if (!storage || typeof storage.get !== "function" || typeof storage.set !== "function") {
+            throw new TypeError("Storage must implement get() and set()");
         }
 
         this.#capacity = capacity;
         this.#refillRate = refillRate;
         this.#refillInterval = interval;
-        this.#users = new Map();
+        this.#storage = storage;
     }
 
-    processRequest(userId) {
+    async processRequest(identifierKey) {
         const now = Date.now();
+        const key = `ratelimit:token-bucket:${identifierKey}`;
+        let bucket = await this.#storage.get(key);
 
-        if (!this.#users.has(userId)) {
-            this.#users.set(userId, {
+        if (!bucket) {
+            bucket = {
                 tokens: this.#capacity,
                 lastRefillTime: now
-            });
+            };
         }
 
-        const bucket = this.#users.get(userId);
         const elapsed = now - bucket.lastRefillTime;
 
         if (elapsed >= this.#refillInterval) {
@@ -63,6 +68,8 @@ class TokenBucket {
             bucket.tokens -= 1;
         }
 
+        await this.#storage.set(key, bucket);
+
         const elapsedSinceRefill = now - bucket.lastRefillTime;
         const retryAfterMs = allowed
             ? 0
@@ -76,8 +83,9 @@ class TokenBucket {
         };
     }
 
-    allowRequest(userId) {
-        return this.processRequest(userId).allowed;
+    async allowRequest(identifierKey) {
+        const result = await this.processRequest(identifierKey);
+        return result.allowed;
     }
 }
 

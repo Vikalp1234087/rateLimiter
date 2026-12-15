@@ -1,24 +1,26 @@
 class SlidingWindowLog {
     #maxRequests;
     #windowDuration;
-    #users;
+    #storage;
 
-    constructor(maxRequests, windowDuration) {
+    constructor(maxRequests, windowDuration, storage) {
         this.#maxRequests = maxRequests;
         this.#windowDuration = windowDuration;
-        this.#users = new Map();
-    }
 
-    processRequest(userId) {
-        const now = Date.now();
-
-        if (!this.#users.has(userId)) {
-            this.#users.set(userId, []);
+        if (!storage || typeof storage.get !== "function" || typeof storage.set !== "function") {
+            throw new TypeError("Storage must implement get() and set()");
         }
 
-        const requests = this.#users.get(userId);
+        this.#storage = storage;
+    }
+
+    async processRequest(identifierKey) {
+        const now = Date.now();
+        const key = `ratelimit:sliding-window-log:${identifierKey}`;
+        const storedRequests = await this.#storage.get(key);
         const cutoff = now - this.#windowDuration;
-        const validRequests = requests.filter(timestamp => timestamp > cutoff);
+        const validRequests = (storedRequests?.requests || [])
+            .filter(timestamp => timestamp > cutoff);
 
         const allowed = validRequests.length < this.#maxRequests;
 
@@ -26,7 +28,7 @@ class SlidingWindowLog {
             validRequests.push(now);
         }
 
-        this.#users.set(userId, validRequests);
+        await this.#storage.set(key, { requests: validRequests });
 
         const retryAfterMs = allowed
             ? 0
@@ -42,8 +44,9 @@ class SlidingWindowLog {
         };
     }
 
-    allowRequest(userId) {
-        return this.processRequest(userId).allowed;
+    async allowRequest(identifierKey) {
+        const result = await this.processRequest(identifierKey);
+        return result.allowed;
     }
 }
 

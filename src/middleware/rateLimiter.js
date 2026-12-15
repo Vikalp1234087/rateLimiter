@@ -42,10 +42,10 @@ function createRateLimiterMiddleware(
 
     return {
         limiter,
-        rateLimiter(req, res, next) {
+        async rateLimiter(req, res, next) {
             const identifier = resolveIdentifier(req);
             const key = keyGenerator(req);
-            const result = limiter.processRequest(key);
+            const result = await limiter.processRequest(key);
 
             req.rateLimiter = {
                 algorithm: config.algorithm,

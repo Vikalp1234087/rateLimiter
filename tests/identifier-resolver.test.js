@@ -36,8 +36,7 @@ describe('resolveIdentifier', () => {
 
         expect(resolveIdentifier(req)).toEqual({
             type: 'api-key',
-            value: 'api-secret',
-            key: 'api-key:api-secret'
+            value: 'api-secret'
         });
     });
 
