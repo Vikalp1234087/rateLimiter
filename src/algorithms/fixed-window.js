@@ -7,42 +7,49 @@ class FixedWindowCounter {
         this.#maxRequests = maxRequests;
         this.#windowDuration = windowDuration;
 
-        if (!storage || typeof storage.get !== "function" || typeof storage.set !== "function") {
-            throw new TypeError("Storage must implement get() and set()");
+        if (
+            !storage ||
+            typeof storage.get !== "function" ||
+            typeof storage.set !== "function" ||
+            typeof storage.update !== "function"
+        ) {
+            throw new TypeError("Storage must implement get(), set() and update()");
         }
 
         this.#storage = storage;
     }
 
     async processRequest(identifierKey) {
-        const now = Date.now();
         const key = `ratelimit:fixed-window:${identifierKey}`;
-        let state = await this.#storage.get(key);
 
-        if (!state) {
-            state = { count: 0, windowStart: now };
-        }
+        return this.#storage.update(key, storedState => {
+            const now = Date.now();
+            let state = storedState
+                ? { ...storedState }
+                : { count: 0, windowStart: now };
 
-        if (now - state.windowStart >= this.#windowDuration) {
-            state = { count: 0, windowStart: now };
-        }
+            if (now - state.windowStart >= this.#windowDuration) {
+                state = { count: 0, windowStart: now };
+            }
 
-        const allowed = state.count < this.#maxRequests;
+            const allowed = state.count < this.#maxRequests;
 
-        if (allowed) {
-            state.count += 1;
-        }
+            if (allowed) {
+                state.count += 1;
+            }
 
-        await this.#storage.set(key, state);
-
-        return {
-            allowed,
-            limit: this.#maxRequests,
-            remaining: Math.max(0, this.#maxRequests - state.count),
-            retryAfterMs: allowed
-                ? 0
-                : Math.max(0, state.windowStart + this.#windowDuration - now)
-        };
+            return {
+                state,
+                result: {
+                    allowed,
+                    limit: this.#maxRequests,
+                    remaining: Math.max(0, this.#maxRequests - state.count),
+                    retryAfterMs: allowed
+                        ? 0
+                        : Math.max(0, state.windowStart + this.#windowDuration - now)
+                }
+            };
+        });
     }
 
     async allowRequest(identifierKey) {

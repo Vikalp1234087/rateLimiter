@@ -1,6 +1,10 @@
 
 const RedisStorage = require("../src/storage/redis-storage");
 const redisClient = require("../src/config/redis");
+const TokenBucket = require("../src/algorithms/token-bucket");
+const FixedWindowCounter = require("../src/algorithms/fixed-window");
+const SlidingWindowLog = require("../src/algorithms/sliding-window");
+const SlidingWindowCounter = require("../src/algorithms/sliding-window-counter");
 
 const storage = new RedisStorage();
 
@@ -87,4 +91,41 @@ test("should update TTL when overwriting an existing key", async () => {
     const result = await storage.get("test:update-ttl");
 
     expect(result).toEqual({ count: 10 });
+});
+
+describe("RedisStorage.update", () => {
+    test("should apply concurrent updates without losing writes", async () => {
+        const key = "test:update:counter";
+        await storage.delete(key);
+
+        await Promise.all(
+            Array.from({ length: 25 }, () =>
+                storage.update(key, current => {
+                    const count = (current?.count ?? 0) + 1;
+                    return { state: { count }, result: count };
+                })
+            )
+        );
+
+        expect(await storage.get(key)).toEqual({ count: 25 });
+    });
+
+    test.each([
+        ["token-bucket", () => new TokenBucket(5, 60000, undefined, storage)],
+        ["fixed-window", () => new FixedWindowCounter(5, 60000, storage)],
+        ["sliding-window-log", () => new SlidingWindowLog(5, 60000, storage)],
+        ["sliding-window-counter", () => new SlidingWindowCounter(5, 60000, storage)]
+    ])("%s should not over-admit concurrent requests", async (algorithm, createLimiter) => {
+        const identifier = `concurrency-test-${Date.now()}`;
+        await storage.delete(`ratelimit:${algorithm}:${identifier}`);
+        const limiter = createLimiter();
+
+        const results = await Promise.all(
+            Array.from({ length: 20 }, () => limiter.processRequest(identifier))
+        );
+
+        expect(results.filter(result => result.allowed)).toHaveLength(5);
+
+        await storage.delete(`ratelimit:${algorithm}:${identifier}`);
+    });
 });

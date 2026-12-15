@@ -84,4 +84,15 @@ describe('TokenBucket', () => {
         expect(() => new TokenBucket(5, 0, undefined, storage)).toThrow(TypeError);
         expect(() => new TokenBucket(5, 1000, undefined, null)).toThrow(TypeError);
     });
+
+    test('does not over-admit concurrent requests for the same key', async () => {
+        const limiter = new TokenBucket(3, 1000, undefined, storage);
+
+        const results = await Promise.all(
+            Array.from({ length: 10 }, () => limiter.processRequest('user-1'))
+        );
+
+        expect(results.filter(result => result.allowed)).toHaveLength(3);
+        expect((await storage.get('ratelimit:token-bucket:user-1')).tokens).toBe(0);
+    });
 });

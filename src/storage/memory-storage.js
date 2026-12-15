@@ -11,6 +11,12 @@ class MemoryStorage {
         this.values.set(key, value);
     }
 
+    async update(key, updater) {
+        const { state, result } = updater(this.values.get(key) ?? null);
+        this.values.set(key, state);
+        return result;
+    }
+
     async delete(key) {
         this.values.delete(key);
     }
