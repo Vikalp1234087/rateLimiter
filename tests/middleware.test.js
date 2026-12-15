@@ -1,6 +1,6 @@
-
 const express = require("express");
 const request = require("supertest");
+const MemoryStorage = require("../src/storage/memory-storage");
 
 const {
     createRateLimiterMiddleware
@@ -16,7 +16,8 @@ describe("Rate Limiter Integration Tests", () => {
             algorithm: "token-bucket",
             capacity: 2,
             refillRate: 1,
-            refillInterval: 5000
+            refillInterval: 5000,
+            storage: new MemoryStorage()
         });
 
         app.use(rateLimiter);
@@ -49,7 +50,8 @@ test("should maintain independent limits for different users", async () => {
             algorithm: "token-bucket",
             capacity: 2,
             refillRate: 1,
-            refillInterval: 5000
+            refillInterval: 5000,
+            storage: new MemoryStorage()
         },
         req => `user:${req.headers["x-user-id"]}`
     );
@@ -88,7 +90,8 @@ test("should maintain independent limits for different API keys", async () => {
             algorithm: "token-bucket",
             capacity: 2,
             refillRate: 1,
-            refillInterval: 5000
+            refillInterval: 5000,
+            storage: new MemoryStorage()
         }
     );
 
@@ -128,7 +131,8 @@ test("should return correct rate limit headers", async () => {
         algorithm: "token-bucket",
         capacity: 2,
         refillRate: 1,
-        refillInterval: 5000
+        refillInterval: 5000,
+        storage: new MemoryStorage()
     });
 
     const app = express();
@@ -158,7 +162,8 @@ test("should prioritize user ID over API key and IP", async () => {
         algorithm: "token-bucket",
         capacity: 2,
         refillRate: 1,
-        refillInterval: 5000
+        refillInterval: 5000,
+        storage: new MemoryStorage()
     });
 
     const app = express();
@@ -188,7 +193,8 @@ test("should enforce limits for concurrent requests", async () => {
         algorithm: "token-bucket",
         capacity: 2,
         refillRate: 1,
-        refillInterval: 60000
+        refillInterval: 60000,
+        storage: new MemoryStorage()
     });
 
     const app = express();

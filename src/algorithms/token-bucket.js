@@ -2,11 +2,11 @@ class TokenBucket {
     #capacity;
     #refillRate;
     #refillInterval;
-    #users;
+    #storage;
 
-    constructor(capacity, refillRateOrInterval, refillInterval) {
+    constructor(capacity, refillRateOrInterval, refillInterval, storage) {
         if (!Number.isInteger(capacity) || capacity <= 0) {
-            throw new TypeError('capacity must be a positive integer');
+            throw new TypeError("capacity must be a positive integer");
         }
 
         let refillRate;
@@ -21,63 +21,75 @@ class TokenBucket {
         }
 
         if (!Number.isInteger(refillRate) || refillRate <= 0) {
-            throw new TypeError('refillRate must be a positive integer');
+            throw new TypeError("refillRate must be a positive integer");
         }
 
         if (!Number.isFinite(interval) || interval <= 0) {
-            throw new TypeError('refillInterval must be a positive number');
+            throw new TypeError("refillInterval must be a positive number");
+        }
+
+        if (
+            !storage ||
+            typeof storage.get !== "function" ||
+            typeof storage.set !== "function" ||
+            typeof storage.update !== "function"
+        ) {
+            throw new TypeError("Storage must implement get(), set() and update()");
         }
 
         this.#capacity = capacity;
         this.#refillRate = refillRate;
         this.#refillInterval = interval;
-        this.#users = new Map();
+        this.#storage = storage;
     }
 
-    processRequest(userId) {
-        const now = Date.now();
+    async processRequest(identifierKey) {
+        const key = `ratelimit:token-bucket:${identifierKey}`;
 
-        if (!this.#users.has(userId)) {
-            this.#users.set(userId, {
-                tokens: this.#capacity,
-                lastRefillTime: now
-            });
-        }
+        return this.#storage.update(key, storedBucket => {
+            const now = Date.now();
+            const bucket = storedBucket
+                ? { ...storedBucket }
+                : { tokens: this.#capacity, lastRefillTime: now };
 
-        const bucket = this.#users.get(userId);
-        const elapsed = now - bucket.lastRefillTime;
+            const elapsed = now - bucket.lastRefillTime;
 
-        if (elapsed >= this.#refillInterval) {
-            const refillPeriods = Math.floor(elapsed / this.#refillInterval);
+            if (elapsed >= this.#refillInterval) {
+                const refillPeriods = Math.floor(elapsed / this.#refillInterval);
 
-            bucket.tokens = Math.min(
-                this.#capacity,
-                bucket.tokens + (refillPeriods * this.#refillRate)
-            );
-            bucket.lastRefillTime += refillPeriods * this.#refillInterval;
-        }
+                bucket.tokens = Math.min(
+                    this.#capacity,
+                    bucket.tokens + (refillPeriods * this.#refillRate)
+                );
+                bucket.lastRefillTime += refillPeriods * this.#refillInterval;
+            }
 
-        const allowed = bucket.tokens >= 1;
+            const allowed = bucket.tokens >= 1;
 
-        if (allowed) {
-            bucket.tokens -= 1;
-        }
+            if (allowed) {
+                bucket.tokens -= 1;
+            }
 
-        const elapsedSinceRefill = now - bucket.lastRefillTime;
-        const retryAfterMs = allowed
-            ? 0
-            : Math.max(0, this.#refillInterval - elapsedSinceRefill);
+            const elapsedSinceRefill = now - bucket.lastRefillTime;
+            const retryAfterMs = allowed
+                ? 0
+                : Math.max(0, this.#refillInterval - elapsedSinceRefill);
 
-        return {
-            allowed,
-            limit: this.#capacity,
-            remaining: bucket.tokens,
-            retryAfterMs
-        };
+            return {
+                state: bucket,
+                result: {
+                    allowed,
+                    limit: this.#capacity,
+                    remaining: bucket.tokens,
+                    retryAfterMs
+                }
+            };
+        });
     }
 
-    allowRequest(userId) {
-        return this.processRequest(userId).allowed;
+    async allowRequest(identifierKey) {
+        const result = await this.processRequest(identifierKey);
+        return result.allowed;
     }
 }
 

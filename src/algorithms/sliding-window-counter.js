@@ -1,9 +1,9 @@
 class SlidingWindowCounter {
     #maxRequests;
     #windowDuration;
-    #users;
+    #storage;
 
-    constructor(maxRequests, windowDuration) {
+    constructor(maxRequests, windowDuration, storage) {
         if (!Number.isInteger(maxRequests) || maxRequests <= 0) {
             throw new TypeError("maxRequests must be a positive integer");
         }
@@ -12,61 +12,71 @@ class SlidingWindowCounter {
             throw new TypeError("windowDuration must be a positive number");
         }
 
+        if (
+            !storage ||
+            typeof storage.get !== "function" ||
+            typeof storage.set !== "function" ||
+            typeof storage.update !== "function"
+        ) {
+            throw new TypeError("Storage must implement get(), set() and update()");
+        }
+
         this.#maxRequests = maxRequests;
         this.#windowDuration = windowDuration;
-        this.#users = new Map();
+        this.#storage = storage;
     }
 
-    processRequest(userId) {
-        const now = Date.now();
+    async processRequest(identifierKey) {
+        const key = `ratelimit:sliding-window-counter:${identifierKey}`;
 
-        if (!this.#users.has(userId)) {
-            this.#users.set(userId, {
-                previousCount: 0,
-                currentCount: 0,
-                windowStart: Math.floor(now / this.#windowDuration) * this.#windowDuration
-            });
-        }
+        return this.#storage.update(key, storedState => {
+            const now = Date.now();
+            const currentWindowStart = Math.floor(now / this.#windowDuration) * this.#windowDuration;
+            let state = storedState
+                ? { ...storedState }
+                : { previousCount: 0, currentCount: 0, windowStart: currentWindowStart };
 
-        const user = this.#users.get(userId);
-        const elapsedWindows = Math.floor((now - user.windowStart) / this.#windowDuration);
+            const elapsedWindows = Math.floor((now - state.windowStart) / this.#windowDuration);
 
-        if (elapsedWindows >= 2) {
-            user.previousCount = 0;
-            user.currentCount = 0;
-            user.windowStart = Math.floor(now / this.#windowDuration) * this.#windowDuration;
-        } else if (elapsedWindows === 1) {
-            user.previousCount = user.currentCount;
-            user.currentCount = 0;
-            user.windowStart += this.#windowDuration;
-        }
+            if (elapsedWindows >= 2) {
+                state = { previousCount: 0, currentCount: 0, windowStart: currentWindowStart };
+            } else if (elapsedWindows === 1) {
+                state.previousCount = state.currentCount;
+                state.currentCount = 0;
+                state.windowStart += this.#windowDuration;
+            }
 
-        const elapsedInWindow = now - user.windowStart;
-        const previousWeight = 1 - (elapsedInWindow / this.#windowDuration);
-        const estimatedCount = user.currentCount + (user.previousCount * previousWeight);
-        const allowed = estimatedCount < this.#maxRequests;
+            const elapsedInWindow = now - state.windowStart;
+            const previousWeight = 1 - (elapsedInWindow / this.#windowDuration);
+            const estimatedCount = state.currentCount + (state.previousCount * previousWeight);
+            const allowed = estimatedCount < this.#maxRequests;
 
-        if (allowed) {
-            user.currentCount += 1;
-        }
+            if (allowed) {
+                state.currentCount += 1;
+            }
 
-        const remaining = Math.max(
-            0,
-            Math.floor(this.#maxRequests - (allowed ? estimatedCount + 1 : estimatedCount))
-        );
+            const remaining = Math.max(
+                0,
+                Math.floor(this.#maxRequests - (allowed ? estimatedCount + 1 : estimatedCount))
+            );
 
-        return {
-            allowed,
-            limit: this.#maxRequests,
-            remaining,
-            retryAfterMs: allowed
-                ? 0
-                : Math.max(0, user.windowStart + this.#windowDuration - now)
-        };
+            return {
+                state,
+                result: {
+                    allowed,
+                    limit: this.#maxRequests,
+                    remaining,
+                    retryAfterMs: allowed
+                        ? 0
+                        : Math.max(0, state.windowStart + this.#windowDuration - now)
+                }
+            };
+        });
     }
 
-    allowRequest(userId) {
-        return this.processRequest(userId).allowed;
+    async allowRequest(identifierKey) {
+        const result = await this.processRequest(identifierKey);
+        return result.allowed;
     }
 }
 
