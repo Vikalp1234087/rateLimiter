@@ -45,7 +45,13 @@ function createRateLimiterMiddleware(
         async rateLimiter(req, res, next) {
             const identifier = resolveIdentifier(req);
             const key = keyGenerator(req);
-            const result = await limiter.processRequest(key);
+            let result;
+
+            try {
+                result = await limiter.processRequest(key);
+            } catch (error) {
+                return next(error);
+            }
 
             req.rateLimiter = {
                 algorithm: config.algorithm,
@@ -92,7 +98,7 @@ const apiKeyMiddleware = createRateLimiterMiddleware(RATE_LIMIT_CONFIG, getApiKe
 const combinedMiddleware = createRateLimiterMiddleware(RATE_LIMIT_CONFIG);
 
 function combinedRateLimiter(req, res, next) {
-    combinedMiddleware.rateLimiter(req, res, next);
+    return combinedMiddleware.rateLimiter(req, res, next);
 }
 
 const defaultMiddleware = combinedMiddleware;

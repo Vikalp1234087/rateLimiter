@@ -71,7 +71,7 @@ class SlidingWindowCounter {
                         : Math.max(0, state.windowStart + this.#windowDuration - now)
                 }
             };
-        });
+        }, 2 * this.#windowDuration);
     }
 
     async allowRequest(identifierKey) {

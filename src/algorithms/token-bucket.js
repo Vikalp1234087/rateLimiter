@@ -84,7 +84,7 @@ class TokenBucket {
                     retryAfterMs
                 }
             };
-        });
+        }, Math.ceil(this.#capacity / this.#refillRate) * this.#refillInterval);
     }
 
     async allowRequest(identifierKey) {

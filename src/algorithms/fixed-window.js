@@ -49,7 +49,7 @@ class FixedWindowCounter {
                         : Math.max(0, state.windowStart + this.#windowDuration - now)
                 }
             };
-        });
+        }, this.#windowDuration);
     }
 
     async allowRequest(identifierKey) {
