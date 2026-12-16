@@ -4,6 +4,14 @@ class SlidingWindowLog {
     #storage;
 
     constructor(maxRequests, windowDuration, storage) {
+        if (!Number.isInteger(maxRequests) || maxRequests <= 0) {
+            throw new TypeError("maxRequests must be a positive integer");
+        }
+
+        if (!Number.isFinite(windowDuration) || windowDuration <= 0) {
+            throw new TypeError("windowDuration must be a positive number");
+        }
+
         this.#maxRequests = maxRequests;
         this.#windowDuration = windowDuration;
 

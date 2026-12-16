@@ -8,17 +8,42 @@ const {
     buildIdentifierKey
 } = require("../utils/identifier-resolver");
 
+require("dotenv").config();
 const RATE_LIMIT_CONFIG = {
     algorithm: "token-bucket",
     capacity: 2,
     refillRate: 1,
     refillInterval: 5000,
     maxRequests: 2,
-    windowDuration: 5000
+    windowDuration: 5000,
+    failureMode: process.env.RATE_LIMIT_FAILURE_MODE || "closed"
 };
 
 function getIpKey(req) {
     return `ip:${getIpAddress(req)}`;
+}
+
+function resolveIpIdentifier(req) {
+    return {
+        type: "ip",
+        value: getIpAddress(req)
+    };
+}
+
+function resolveUserIdentifier(req) {
+    const userId = getAuthenticatedUserId(req);
+
+    return userId
+        ? { type: "user", value: String(userId) }
+        : resolveIpIdentifier(req);
+}
+
+function resolveApiKeyIdentifier(req) {
+    const apiKey = getApiKey(req);
+
+    return apiKey
+        ? { type: "api-key", value: apiKey }
+        : resolveIpIdentifier(req);
 }
 
 function getUserKey(req) {
@@ -36,20 +61,35 @@ function getApiKeyKey(req) {
 
 function createRateLimiterMiddleware(
     config = RATE_LIMIT_CONFIG,
-    keyGenerator = req => buildIdentifierKey(resolveIdentifier(req))
+    keyGenerator,
+    identifierResolver = resolveIdentifier
 ) {
+    const failureMode = config.failureMode ?? "closed";
+
+    if (!["open", "closed"].includes(failureMode)) {
+        throw new TypeError('failureMode must be either "open" or "closed"');
+    }
+
     const limiter = createRateLimiter(config);
 
     return {
         limiter,
         async rateLimiter(req, res, next) {
-            const identifier = resolveIdentifier(req);
-            const key = keyGenerator(req);
+            let identifier;
+            let key;
             let result;
 
             try {
+                identifier = identifierResolver(req);
+                key = keyGenerator
+                    ? keyGenerator(req)
+                    : buildIdentifierKey(identifier);
                 result = await limiter.processRequest(key);
             } catch (error) {
+                if (failureMode === "open") {
+                    console.error("Rate limiter failed. Allowing request:", error);
+                    return next();
+                }
                 return next(error);
             }
 
@@ -92,9 +132,21 @@ function createRateLimiterMiddleware(
     };
 }
 
-const ipMiddleware = createRateLimiterMiddleware(RATE_LIMIT_CONFIG, getIpKey);
-const userMiddleware = createRateLimiterMiddleware(RATE_LIMIT_CONFIG, getUserKey);
-const apiKeyMiddleware = createRateLimiterMiddleware(RATE_LIMIT_CONFIG, getApiKeyKey);
+const ipMiddleware = createRateLimiterMiddleware(
+    RATE_LIMIT_CONFIG,
+    getIpKey,
+    resolveIpIdentifier
+);
+const userMiddleware = createRateLimiterMiddleware(
+    RATE_LIMIT_CONFIG,
+    getUserKey,
+    resolveUserIdentifier
+);
+const apiKeyMiddleware = createRateLimiterMiddleware(
+    RATE_LIMIT_CONFIG,
+    getApiKeyKey,
+    resolveApiKeyIdentifier
+);
 const combinedMiddleware = createRateLimiterMiddleware(RATE_LIMIT_CONFIG);
 
 function combinedRateLimiter(req, res, next) {

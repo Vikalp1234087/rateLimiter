@@ -5,6 +5,7 @@ const MemoryStorage = require("../src/storage/memory-storage");
 const {
     createRateLimiterMiddleware
 } = require("../src/middleware/rateLimiter");
+const { hashIdentifier } = require("../src/utils/identifier-resolver");
 
 describe("Rate Limiter Integration Tests", () => {
     let app;
@@ -187,6 +188,50 @@ test("should prioritize user ID over API key and IP", async () => {
     expect(response.body.key).toBe("user:123");
 });
 
+test("should expose hashed API-key metadata without revealing the raw key", async () => {
+    const { rateLimiter } = createRateLimiterMiddleware({
+        algorithm: "token-bucket",
+        capacity: 2,
+        refillRate: 1,
+        refillInterval: 5000,
+        storage: new MemoryStorage()
+    });
+
+    const app = express();
+    app.use(rateLimiter);
+    app.get("/test", (req, res) => res.json(req.rateLimiter));
+
+    const apiKey = "private-api-key";
+    const response = await request(app).get("/test").set("x-api-key", apiKey);
+
+    expect(response.body.identifierType).toBe("api-key");
+    expect(response.body.identifierValue).toBe(hashIdentifier(apiKey));
+    expect(response.body.key).toBe(`api-key:${hashIdentifier(apiKey)}`);
+    expect(JSON.stringify(response.body)).not.toContain(apiKey);
+});
+
+test("should forward key-generation errors to Express", async () => {
+    const { rateLimiter } = createRateLimiterMiddleware(
+        {
+            algorithm: "token-bucket",
+            capacity: 2,
+            refillRate: 1,
+            refillInterval: 5000,
+            storage: new MemoryStorage()
+        },
+        () => {
+            throw new Error("Key generation failed");
+        }
+    );
+
+    const app = express();
+    app.get("/test", rateLimiter, (req, res) => res.send("Success"));
+
+    const response = await request(app).get("/test");
+
+    expect(response.status).toBe(500);
+});
+
 
 test("should enforce limits for concurrent requests", async () => {
     const { rateLimiter } = createRateLimiterMiddleware({
@@ -238,6 +283,68 @@ test("should return an error response when storage fails", async () => {
     const response = await request(app).get("/test");
 
     expect(response.status).toBe(500);
+});
+
+test("fail-open mode allows the request when storage fails", async () => {
+    const failingStorage = new MemoryStorage();
+    failingStorage.update = jest.fn().mockRejectedValue(new Error("Redis unavailable"));
+
+    const { rateLimiter } = createRateLimiterMiddleware({
+        algorithm: "token-bucket",
+        capacity: 2,
+        refillRate: 1,
+        refillInterval: 5000,
+        failureMode: "open",
+        storage: failingStorage
+    });
+
+    const app = express();
+    app.get("/test", rateLimiter, (req, res) => res.status(200).send("Success"));
+
+    const logError = jest.spyOn(console, "error").mockImplementation(() => {});
+    const response = await request(app).get("/test");
+
+    expect(response.status).toBe(200);
+    expect(response.text).toBe("Success");
+    expect(logError).toHaveBeenCalled();
+    logError.mockRestore();
+});
+
+test("fail-closed mode forwards the storage error", async () => {
+    const storageError = new Error("Redis unavailable");
+    const failingStorage = new MemoryStorage();
+    failingStorage.update = jest.fn().mockRejectedValue(storageError);
+
+    const { rateLimiter } = createRateLimiterMiddleware({
+        algorithm: "token-bucket",
+        capacity: 2,
+        refillRate: 1,
+        refillInterval: 5000,
+        failureMode: "closed",
+        storage: failingStorage
+    });
+
+    const app = express();
+    app.get("/test", rateLimiter, (req, res) => res.send("Should not run"));
+    app.use((error, req, res, next) => {
+        res.status(503).json({ message: error.message });
+    });
+
+    const response = await request(app).get("/test");
+
+    expect(response.status).toBe(503);
+    expect(response.body.message).toBe("Redis unavailable");
+});
+
+test("rejects an invalid failure mode during middleware creation", () => {
+    expect(() => createRateLimiterMiddleware({
+        algorithm: "token-bucket",
+        capacity: 2,
+        refillRate: 1,
+        refillInterval: 5000,
+        failureMode: "sometimes",
+        storage: new MemoryStorage()
+    })).toThrow('failureMode must be either "open" or "closed"');
 });
 
 test("combinedRateLimiter should forward storage errors to Express", async () => {

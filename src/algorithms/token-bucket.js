@@ -52,7 +52,7 @@ class TokenBucket {
                 ? { ...storedBucket }
                 : {
                     tokens: this.#capacity,
-                    lastRefillTime: Math.floor(now / this.#refillInterval) * this.#refillInterval
+                    lastRefillTime: now
                 };
 
             const elapsed = now - bucket.lastRefillTime;
