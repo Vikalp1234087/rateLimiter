@@ -1,6 +1,7 @@
 const express = require("express");
 const {
     combinedRateLimiter,
+    ipRateLimiter,
     RATE_LIMIT_CONFIG
 } = require("./middleware/rateLimiter");
 
@@ -22,7 +23,7 @@ app.get("/api/public", (req, res) => {
     });
 });
 
-app.get("/api/protected", combinedRateLimiter, (req, res) => {
+app.get("/api/protected", combinedRateLimiter,ipRateLimiter, (req, res) => {
     res.json({
         message: "Request allowed"
     });

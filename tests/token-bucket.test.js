@@ -41,6 +41,20 @@ describe('TokenBucket', () => {
         expect(refilled.remaining).toBe(0);
     });
 
+    test('starts the refill interval when a bucket is created', async () => {
+        const limiter = new TokenBucket(2, 1000, undefined, storage);
+
+        expect(await limiter.allowRequest('user-1')).toBe(true);
+        expect(await limiter.allowRequest('user-1')).toBe(true);
+        expect(await limiter.allowRequest('user-1')).toBe(false);
+
+        now += 999;
+        expect(await limiter.allowRequest('user-1')).toBe(false);
+
+        now += 1;
+        expect(await limiter.allowRequest('user-1')).toBe(true);
+    });
+
     test('returns standard request result data', async () => {
         const limiter = new TokenBucket(5, 1000, undefined, storage);
 
@@ -96,27 +110,24 @@ describe('TokenBucket', () => {
         expect((await storage.get('ratelimit:token-bucket:user-1')).tokens).toBe(0);
     });
 
-    test('keeps the refill schedule when an idle bucket expires', async () => {
-        const persisted = new TokenBucket(2, 1000, undefined, storage);
-        const expiredStorage = new MemoryStorage();
-        const expired = new TokenBucket(2, 1000, undefined, expiredStorage);
+    test('starts a new refill interval when an expired bucket is recreated', async () => {
+        const limiter = new TokenBucket(2, 1000, undefined, storage);
 
-        now = 1500;
-        await persisted.processRequest('user-1');
-        await expired.processRequest('user-1');
+        expect(await limiter.allowRequest('user-1')).toBe(true);
+        expect(await limiter.allowRequest('user-1')).toBe(true);
+        expect(await limiter.allowRequest('user-1')).toBe(false);
 
         now = 4200;
-        await expiredStorage.delete('ratelimit:token-bucket:user-1');
+        await storage.delete('ratelimit:token-bucket:user-1');
 
-        for (const limiter of [persisted, expired]) {
-            expect(await limiter.allowRequest('user-1')).toBe(true);
-            expect(await limiter.allowRequest('user-1')).toBe(true);
-            expect(await limiter.allowRequest('user-1')).toBe(false);
-        }
+        expect(await limiter.allowRequest('user-1')).toBe(true);
+        expect(await limiter.allowRequest('user-1')).toBe(true);
+        expect(await limiter.allowRequest('user-1')).toBe(false);
 
-        now = 5000;
+        now = 5199;
+        expect(await limiter.allowRequest('user-1')).toBe(false);
 
-        expect(await persisted.allowRequest('user-1')).toBe(true);
-        expect(await expired.allowRequest('user-1')).toBe(true);
+        now = 5200;
+        expect(await limiter.allowRequest('user-1')).toBe(true);
     });
 });

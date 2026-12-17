@@ -58,7 +58,8 @@ flowchart LR
     RS --> RD[(Redis)]
     M -->|allowed| N["next() → handler"]
     M -->|denied| D[429 + Retry-After]
-    M -->|storage error| E["next(err) → 500"]
+    M -->|storage error + closed| E["next(err) → Express error handler"]
+    M -->|storage error + open| O["log error → next()"]
 ```
 
 The code has three layers, and each depends only on the layer below it:
@@ -77,7 +78,9 @@ The code has three layers, and each depends only on the layer below it:
 3. The algorithm stores state under `ratelimit:<algorithm>:<key>`.
 4. The middleware sets `X-RateLimit-Limit` and `X-RateLimit-Remaining`, and attaches `req.rateLimiter` (decision details) and `req.rateLimiters[type]`.
 5. If the request is denied, the response is `429` with `Retry-After` (seconds, at least 1) and the body `{ error, message, retryAfterSeconds }`.
-6. If storage fails (for example, Redis is down), the error goes to `next(err)` and Express returns `500`.
+6. If storage fails (for example, Redis is down), `failureMode: "closed"` forwards the error to `next(err)`. With `failureMode: "open"`, the middleware logs the error and allows the request to continue. The default is `"closed"`.
+
+The default middleware reads its failure mode from `RATE_LIMIT_FAILURE_MODE` in the environment (loaded from `.env` when present). Only `"open"` and `"closed"` are accepted; an unset value defaults to `"closed"`.
 
 ### Atomic state updates
 
@@ -98,7 +101,7 @@ Select one with `config.algorithm`:
 
 | `algorithm` | Config | State per key | How it works | TTL |
 |---|---|---|---|---|
-| `token-bucket` (default) | `capacity`, `refillRate`, `refillInterval` | `{ tokens, lastRefillTime }` | Each request costs 1 token. `refillRate` tokens are added every `refillInterval` ms, up to `capacity`. Refill times are aligned to multiples of `refillInterval`. | `ceil(capacity/refillRate) * refillInterval` |
+| `token-bucket` (default) | `capacity`, `refillRate`, `refillInterval` | `{ tokens, lastRefillTime }` | Each request costs 1 token. `refillRate` tokens are added for each full `refillInterval` elapsed since the bucket's last refill timestamp, up to `capacity`. | `ceil(capacity/refillRate) * refillInterval` |
 | `fixed-window` | `maxRequests`, `windowDuration` | `{ count, windowStart }` | Counts requests in a window that starts at the first request and resets after `windowDuration`. | `windowDuration` |
 | `sliding-window-log` | `maxRequests`, `windowDuration` | `{ requests: [timestamps] }` | Keeps the timestamps from the last `windowDuration` ms. Exact, but memory grows with the limit. | `windowDuration` |
 | `sliding-window-counter` | `maxRequests`, `windowDuration` | `{ previousCount, currentCount, windowStart }` | Estimates the count as `current + previous × (fraction of the previous window still in range)`. | `2 × windowDuration` |
@@ -119,6 +122,7 @@ app.get("/api/expensive", rateLimiter, handler);
 ```
 
 Pass `storage: new MemoryStorage()` in the config to run without Redis (tests).
+Set `failureMode` to `"open"` or `"closed"` in the middleware config to choose how storage errors are handled. Invalid values are rejected when the middleware is created.
 
 Prebuilt middleware exported from `src/middleware/rateLimiter.js`, all using `RATE_LIMIT_CONFIG`:
 
@@ -135,23 +139,28 @@ Prebuilt middleware exported from `src/middleware/rateLimiter.js`, all using `RA
 
 | Suite | Covers |
 |---|---|
-| `token-bucket.test.js` | Refills, capacity, concurrency, refill schedule after expiry (MemoryStorage) |
-| `middleware.test.js` | 429s, headers, per-user and per-API-key isolation, identity priority, storage errors → 500 |
+| `token-bucket.test.js` | Refill timing and capacity, result data, concurrency, refill behavior after bucket expiry |
+| `fixed-window.test.js` | Request limits, window reset, per-key isolation, and invalid configuration |
+| `sliding-window.test.js` | Sliding expiry boundary, retry delay, per-key isolation, and invalid configuration |
+| `sliding-window.counter.test.js` | Previous-window weighting, reset, per-key isolation, and invalid configuration |
+| `algorithm-validation.test.js` | Rejects invalid fixed-window and sliding-window-log configuration |
+| `concurrency.test.js` | Concurrent limit enforcement and independent keys for all four algorithms |
+| `middleware.test.js` | 429s, headers, identity metadata, per-identity isolation, and fail-open/fail-closed behavior |
 | `identifier-resolver.test.js` | Identity extraction and API key hashing |
 | `redis-storage.test.js` | RedisStorage get/set/TTL, atomic `update`, concurrency and TTL for all algorithms (**needs Redis**) |
 | `test-redis.test.js` | Redis connectivity (**needs Redis**) |
 
+All limiter algorithms validate their request limits and time durations when constructed. `npm test` runs the full suite; Redis-specific tests require a reachable Redis server.
+
 ## What to work on next
 
 **Correctness and security**
-- **Fake API keys bypass the IP limit.** Any non-empty `X-API-Key` gets its own bucket, and keys are not validated. A client can send a new random key with each request and never be limited. Validate keys before using them as the identity, or apply an IP limit as well.
+- **Unvalidated API keys.** Any non-empty `X-API-Key` gets its own bucket, and keys are not validated. A client can send a new random key with each request and avoid sharing a bucket. Validate API keys before using them as identities, or enforce an additional IP-based limit.
 - **IP detection behind a proxy.** `app.js` does not set `trust proxy`, so behind a load balancer `req.ip` is the proxy's address and every client shares one bucket. Configure `app.set("trust proxy", ...)` for the deployment.
 - **Prebuilt limiters share Redis keys.** `ipRateLimiter`, `combinedRateLimiter` and the others use the same `ratelimit:<algorithm>:<key>` prefix and the same config. Using two of them on the same request spends the same bucket twice. Add a per-limiter name or prefix to the key.
-- **Input validation.** `FixedWindowCounter` and `SlidingWindowLog` don't validate `maxRequests` or `windowDuration` (the other two algorithms do).
 
 **Configuration and operations**
 - **Hard-coded settings.** The Redis URL (`src/config/redis.js`) and `RATE_LIMIT_CONFIG` are fixed in code. Read them from environment variables (`.env` is already in `.gitignore`).
-- **Fail-open option.** A Redis outage currently returns 500 on every protected route. Make it configurable whether to allow requests when storage fails.
 - **Lifecycle.** Redis connects lazily on the first request, and the client is never closed. Add a startup connection check and graceful shutdown in `server.js`.
 - **`/api/status`** exposes the limiter config without authentication. Confirm that is intended.
 
